@@ -1,11 +1,15 @@
-name: Android CI & APK Build
+name: Android CI & APK Release
 
 on:
   push:
-    branches: [ "main", "**" ]
+    branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -27,8 +31,26 @@ jobs:
       - name: Run Unit Tests, Lint & Build Debug APK
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug
 
-      - name: Upload PixelPods Debug APK Artifact
+      - name: Rename APK for easy phone download
+        run: cp app/build/outputs/apk/debug/app-debug.apk PixelPods-v1.0.0.apk
+
+      - name: Upload PixelPods APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PixelPods-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PixelPods-apk
+          path: PixelPods-v1.0.0.apk
+
+      - name: Publish GitHub Release with APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "PixelPods ${{ github.ref_name }} (Pixel 8 Pro × AirPods Pro 2)"
+          body: |
+            Installierbares Android-Paket (**PixelPods**) für **Google Pixel 8 Pro** (ab Android 16 QPR3 / Android 17 ohne Root):
+            - **1-Tap Moduswechsel** (*ANC*, *Adaptives Audio 0–100 %*, *Transparenz*, *Aus*) über Apples AAP-Protokoll (`L2CAP PSM 0x1001`)
+            - **Responsives Material-You-Homescreen-Widget** (*4×1 Pille*, *4×2 Karte*, *4×3 Pro-Karte*) & **Quick-Settings-Kachel**
+            - **Smart Call Enhancer**: Auto-Transparenz bei Mobilfunk- & WhatsApp/VoIP-Gesprächen, Pausieren der Konversationserkennung im Call, H2-Sprachklarheit, Kopfgesten (Nicken = Annehmen, Schütteln = Ablehnen) & feste Mikrofon-Seitenwahl
+
+            ### Direktinstallation am Smartphone (Pixel 8 Pro)
+            Tippe unten unter **Assets** einfach auf **`PixelPods-v1.0.0.apk`**, lade die Datei in Chrome herunter und öffne sie zur Installation.
+          files: PixelPods-v1.0.0.apk
