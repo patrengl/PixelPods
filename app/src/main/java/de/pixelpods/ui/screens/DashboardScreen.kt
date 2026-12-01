@@ -70,6 +70,18 @@ import de.pixelpods.core.model.MicrophoneMode
 import de.pixelpods.core.model.NoiseControlMode
 import de.pixelpods.core.model.PodsUiState
 
+enum class WidgetPresetSize {
+    MINI_1X1,
+    SQUARE_2X2,
+    WIDE_4X2
+}
+
+enum class QuickTileKind {
+    MODE_CYCLE,
+    CONTROL_DIALOG,
+    CONVERSATION
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
@@ -77,7 +89,8 @@ fun DashboardScreen(
     missingPermissions: List<String>,
     onRequestPermissions: () -> Unit,
     onReconnectClick: () -> Unit,
-    onPinWidgetClick: () -> Unit,
+    onPinWidgetPreset: (WidgetPresetSize) -> Unit,
+    onAddQuickTile: (QuickTileKind) -> Unit,
     onOpenPixelClearCallingSettings: () -> Unit,
     onSelectNoiseMode: (NoiseControlMode) -> Unit,
     onAdaptiveStrengthChange: (Int) -> Unit,
@@ -138,7 +151,12 @@ fun DashboardScreen(
             HeroConnectionAndBatteryCard(
                 state = state,
                 onReconnectClick = onReconnectClick,
-                onPinWidgetClick = onPinWidgetClick
+                onPinDefaultWidgetClick = { onPinWidgetPreset(WidgetPresetSize.SQUARE_2X2) }
+            )
+
+            WidgetsAndQuickTilesCard(
+                onPinWidgetPreset = onPinWidgetPreset,
+                onAddQuickTile = onAddQuickTile
             )
 
             ListeningModeControlCard(
@@ -213,7 +231,7 @@ private fun PermissionsOnboardingCard(
 private fun HeroConnectionAndBatteryCard(
     state: PodsUiState,
     onReconnectClick: () -> Unit,
-    onPinWidgetClick: () -> Unit
+    onPinDefaultWidgetClick: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(
@@ -355,11 +373,98 @@ private fun HeroConnectionAndBatteryCard(
                     Text("Verbinden")
                 }
                 OutlinedButton(
-                    onClick = onPinWidgetClick,
+                    onClick = onPinDefaultWidgetClick,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Widget anpinnen")
+                    Text("2×2 Widget")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetsAndQuickTilesCard(
+    onPinWidgetPreset: (WidgetPresetSize) -> Unit,
+    onAddQuickTile: (QuickTileKind) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            SectionHeader(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Widgets & Quick-Settings-Kacheln",
+                subtitle = "Mit 1 Tipp auf dem Homescreen oder in der Statusleiste platzieren"
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Homescreen-Widgets (frei skalierbar von 1×1 bis 4×3):",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { onPinWidgetPreset(WidgetPresetSize.MINI_1X1) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("1×1 Mini")
+                }
+                FilledTonalButton(
+                    onClick = { onPinWidgetPreset(WidgetPresetSize.SQUARE_2X2) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("2×2 Quadrat")
+                }
+                FilledTonalButton(
+                    onClick = { onPinWidgetPreset(WidgetPresetSize.WIDE_4X2) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("4×2 Leiste")
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                text = "Schnelleinstellungen (Statusleiste / Kacheln):",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onAddQuickTile(QuickTileKind.CONTROL_DIALOG) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("+ Control-Popup")
+                }
+                OutlinedButton(
+                    onClick = { onAddQuickTile(QuickTileKind.MODE_CYCLE) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("+ 1-Tap Modus")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { onAddQuickTile(QuickTileKind.CONVERSATION) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("+ Kachel „AirPods Gespräch“ (Konversationserkennung)")
             }
         }
     }

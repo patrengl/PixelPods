@@ -49,14 +49,16 @@ jobs:
           name: "PixelPods ${{ github.ref_name }} (Pixel 8 Pro × AirPods Pro 2)"
           body: |
             Update **PixelPods ${{ github.ref_name }}** für **Google Pixel 8 Pro** (ab Android 16 QPR3 / Android 17 ohne Root):
-            - **NEU in v1.1.0 – Stabile 1%-Akkuanzeige auch getrennt & bei geschlossenem Case:**
-              - Automatischer Abruf & Speicherung von **Identity Resolving Key (`IRK`)** und **`MagicAccEncKey` (`0x0030` / `0x0031`)** beim ersten Verbinden
-              - **AES-128-ECB Entschlüsselung** der 1%-genauen BLE-Akkudaten (Links, Rechts & Case) ohne aktive Bluetooth-Audioverbindung
-              - **Kryptografischer RPA-Adressfilter (`RpaAddressResolver`)** verhindert jegliches Springen durch fremde Apple-Geräte + Fix für Links/Rechts-Nibble-Wechsel
-              - **Hardware-gefilterter Hintergrund-BLE-Scan (`PendingIntent`) + Komponenten-Cache** empfängt Status-Pings des geschlossenen AirPods-Pro-2-Cases energiesparend im Hintergrund
-            - **1-Tap Moduswechsel** (*ANC*, *Adaptives Audio 0–100 %*, *Transparenz*, *Aus*) im Material-You-Homescreen-Widget & Quick-Settings-Tile
-            - **Smart Call Enhancer** für deutlich besseres Telefonieren (Auto-Transparenz, CA-Pause bei WhatsApp/VoIP, H2-Sprachklarheit, Kopfgesten & feste Mikrofonwahl)
+            - **NEU in v1.2.0 – 1×1 & 2×2 Widgets + 3 Quick-Settings-Kacheln:**
+              - **1×1 Mini-Widget:** 1-Tap Modus-Umschalter mit Live-Akkustand auf nur einem Feld
+              - **2×2 Quadrat-Widget:** Kompaktes 2×2-Raster (*ANC*, *Adaptiv*, *Transparenz*, *Aus*) + `L / R / Case` Akku
+              - **3 Kacheln in der Statusleiste (direkt per 1-Tap in der App hinzufügbar!):**
+                1. *AirPods Control*: Öffnet ein Control-Center-Popup direkt über jeder laufenden App (Akku, alle 4 Modi, Gesprächserkennung & Mikrofonwahl)
+                2. *AirPods Modus*: 1-Tap Zyklus-Umschalter mit `L/R %`-Anzeige
+                3. *AirPods Gespräch*: 1-Tap Konversationserkennung Ein/Aus
+            - **Stabile 1%-Akkuanzeige auch getrennt & bei geschlossenem Case (`IRK` + `MagicAccEncKey` AES-128)**
+            - **Smart Call Enhancer** für besseres Telefonieren am Pixel 8 Pro
 
-            ### Direktinstallation / Update am Smartphone (Pixel 8 Pro)
-            Tippe unten unter **Assets** auf **`PixelPods-${{ github.ref_name }}.apk`** und installiere sie. *(Hinweis: Falls Android beim Wechsel von v1.0.0 „Paketkonflikt“ meldet, weil jede GitHub-Actions-VM einen frischen Debug-Schlüssel nutzt, deinstalliere kurz die alte PixelPods-Version und installiere v1.1.0 neu.)*
+            ### Direktinstallation am Smartphone (Pixel 8 Pro)
+            Tippe unten unter **Assets** auf **`PixelPods-${{ github.ref_name }}.apk`**. *(Hinweis: Falls Android beim Drüberinstallieren „Paketkonflikt“ meldet, deinstalliere kurz die vorherige Version und installiere ${{ github.ref_name }} neu.)*
           files: "PixelPods-${{ github.ref_name }}.apk"

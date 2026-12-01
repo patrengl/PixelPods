@@ -1,13 +1,16 @@
 package de.pixelpods
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -22,7 +25,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.pixelpods.core.service.PodsForegroundService
 import de.pixelpods.ui.screens.DashboardScreen
+import de.pixelpods.ui.screens.QuickTileKind
+import de.pixelpods.ui.screens.WidgetPresetSize
 import de.pixelpods.ui.theme.PixelPodsTheme
+import de.pixelpods.ui.tile.ConversationAwarenessTileService
+import de.pixelpods.ui.tile.NoiseControlTileService
+import de.pixelpods.ui.tile.PodsControlDialogTileService
+import de.pixelpods.ui.widget.PodsMini1x1WidgetReceiver
+import de.pixelpods.ui.widget.PodsSquare2x2WidgetReceiver
 import de.pixelpods.ui.widget.PodsWidgetReceiver
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     missingPerms = computeMissingPermissions()
                     if (repo.hasBluetoothPermissions()) {
+                        repo.ensureBackgroundClosedCaseMonitoring()
                         PodsForegroundService.startOrConnect(this)
                         repo.connectToPairedAirPods()
                     }
@@ -50,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     if (repo.hasBluetoothPermissions()) {
+                        repo.ensureBackgroundClosedCaseMonitoring()
                         PodsForegroundService.startOrConnect(this@MainActivity)
                         repo.connectToPairedAirPods()
                     }
@@ -69,7 +81,8 @@ class MainActivity : ComponentActivity() {
                             permissionLauncher.launch(requiredRuntimePermissions().toTypedArray())
                         }
                     },
-                    onPinWidgetClick = { requestPinHomescreenWidget() },
+                    onPinWidgetPreset = { preset -> requestPinHomescreenWidget(preset) },
+                    onAddQuickTile = { tileKind -> requestAddQuickSettingsTile(tileKind) },
                     onOpenPixelClearCallingSettings = { openSoundSettings() },
                     onSelectNoiseMode = repo::setNoiseControlMode,
                     onAdaptiveStrengthChange = repo::setAdaptiveNoiseStrength,
@@ -99,11 +112,64 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
         }
 
-    private fun requestPinHomescreenWidget() {
+    private fun requestPinHomescreenWidget(preset: WidgetPresetSize) {
         val mgr = getSystemService(AppWidgetManager::class.java) ?: return
         if (mgr.isRequestPinAppWidgetSupported) {
-            val provider = ComponentName(this, PodsWidgetReceiver::class.java)
+            val receiverClass = when (preset) {
+                WidgetPresetSize.MINI_1X1 -> PodsMini1x1WidgetReceiver::class.java
+                WidgetPresetSize.SQUARE_2X2 -> PodsSquare2x2WidgetReceiver::class.java
+                WidgetPresetSize.WIDE_4X2 -> PodsWidgetReceiver::class.java
+            }
+            val provider = ComponentName(this, receiverClass)
             mgr.requestPinAppWidget(provider, null, null)
+        }
+    }
+
+    /**
+     * Nutzt die offizielle Android-13+-API `StatusBarManager.requestAddTileService`,
+     * um eine Quick-Settings-Kachel mit einem einzigen Fingertipp direkt in die
+     * Pixel-Statusleiste einzufügen!
+     */
+    private fun requestAddQuickSettingsTile(kind: QuickTileKind) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val statusBarManager = getSystemService(StatusBarManager::class.java) ?: return
+            val (cls, labelRes, iconRes) = when (kind) {
+                QuickTileKind.MODE_CYCLE -> Triple(
+                    NoiseControlTileService::class.java,
+                    R.string.tile_label,
+                    R.drawable.ic_pods_anc
+                )
+                QuickTileKind.CONTROL_DIALOG -> Triple(
+                    PodsControlDialogTileService::class.java,
+                    R.string.tile_panel_label,
+                    R.drawable.ic_pods_panel
+                )
+                QuickTileKind.CONVERSATION -> Triple(
+                    ConversationAwarenessTileService::class.java,
+                    R.string.tile_ca_label,
+                    R.drawable.ic_pods_ca
+                )
+            }
+            statusBarManager.requestAddTileService(
+                ComponentName(this, cls),
+                getString(labelRes),
+                Icon.createWithResource(this, iconRes),
+                mainExecutor
+            ) { resultCode ->
+                if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+                    Toast.makeText(
+                        this,
+                        "Diese Kachel ist bereits in deinen Schnelleinstellungen aktiv.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        } else {
+            Toast.makeText(
+                this,
+                "Ziehe die Statusleiste herunter -> Stift -> Kachel hinzufügen.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

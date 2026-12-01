@@ -10,8 +10,8 @@ import de.pixelpods.core.model.NoiseControlMode
 import de.pixelpods.core.service.PodsForegroundService
 
 /**
- * Pixel Quick-Settings-Kachel für den 1-Tap-Wechsel zwischen ANC, Adaptiv, Transparenz und Aus
- * direkt aus der heruntergezogenen Statusleiste (analog zum iOS Control Center).
+ * Kachel 1: „AirPods Modus“ (1-Tap Zyklus-Umschalter direkt in den Schnelleinstellungen).
+ * Zeigt den aktiven Modus sowie Links/Rechts-Akku im Untertitel.
  */
 class NoiseControlTileService : TileService() {
 
@@ -39,15 +39,22 @@ class NoiseControlTileService : TileService() {
             NoiseControlMode.OFF -> R.drawable.ic_pods_off
         }
 
-        val batterySuffix = state.battery.lowestPodLevel?.let { " · $it%" }.orEmpty()
+        val l = state.battery.left.levelPercent
+        val r = state.battery.right.levelPercent
+        val batterySuffix = when {
+            l != null && r != null -> " · L$l% R$r%"
+            state.battery.lowestPodLevel != null -> " · ${state.battery.lowestPodLevel}%"
+            else -> ""
+        }
+
         val connected = state.aapStatus is AapConnectionStatus.Connected
 
         tile.icon = Icon.createWithResource(this, iconRes)
         tile.label = getString(R.string.tile_label)
-        tile.subtitle = if (connected) {
+        tile.subtitle = if (connected || state.hasBleKeys) {
             "${state.noiseMode.shortLabelDe}$batterySuffix"
         } else {
-            "Verbinden"
+            "Tippen zum Verbinden"
         }
         tile.state = if (connected && state.noiseMode != NoiseControlMode.OFF) {
             Tile.STATE_ACTIVE

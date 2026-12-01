@@ -35,8 +35,12 @@ import de.pixelpods.core.telephony.HeadGestureDetector
 import de.pixelpods.core.telephony.HeadGestureType
 import de.pixelpods.core.telephony.PhoneCallPhase
 import de.pixelpods.core.telephony.SmartCallSessionCoordinator
+import de.pixelpods.ui.tile.ConversationAwarenessTileService
 import de.pixelpods.ui.tile.NoiseControlTileService
+import de.pixelpods.ui.tile.PodsControlDialogTileService
 import de.pixelpods.ui.widget.PodsGlanceWidget
+import de.pixelpods.ui.widget.PodsMini1x1GlanceWidget
+import de.pixelpods.ui.widget.PodsSquare2x2GlanceWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -561,14 +565,21 @@ class PodsRepository(private val appContext: Context) {
     }
 
     private suspend fun refreshSystemSurfaces() {
-        runCatching {
-            PodsGlanceWidget().updateAll(appContext)
-        }
-        runCatching {
-            TileService.requestListeningState(
-                appContext,
-                ComponentName(appContext, NoiseControlTileService::class.java)
-            )
+        runCatching { PodsGlanceWidget().updateAll(appContext) }
+        runCatching { PodsMini1x1GlanceWidget().updateAll(appContext) }
+        runCatching { PodsSquare2x2GlanceWidget().updateAll(appContext) }
+
+        listOf(
+            NoiseControlTileService::class.java,
+            PodsControlDialogTileService::class.java,
+            ConversationAwarenessTileService::class.java
+        ).forEach { serviceCls ->
+            runCatching {
+                TileService.requestListeningState(
+                    appContext,
+                    ComponentName(appContext, serviceCls)
+                )
+            }
         }
     }
 

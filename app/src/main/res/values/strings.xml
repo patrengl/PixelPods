@@ -1,8 +1,14 @@
 <resources>
     <string name="app_name">PixelPods</string>
-    <string name="widget_name">AirPods Pro 2 Steuerung</string>
-    <string name="widget_description">1-Tap Moduswechsel (ANC, Adaptiv, Transparenz), Akkustand &amp; Telefonie-Steuerung</string>
+    <string name="widget_1x1_name">AirPods 1×1 Schnellschalter</string>
+    <string name="widget_1x1_description">1-Tap Modus-Umschalter mit Live-Akkustand auf 1×1 Feld</string>
+    <string name="widget_2x2_name">AirPods 2×2 Quadrat</string>
+    <string name="widget_2x2_description">Kompaktes 2×2-Raster (ANC, Adaptiv, Transparenz, Aus) &amp; L/R/Case-Akku</string>
+    <string name="widget_name">AirPods 4×2 Leiste &amp; Pro-Card</string>
+    <string name="widget_description">1-Tap Moduswechsel, Akkustand &amp; Telefonie-Steuerung (4×1 bis 4×3)</string>
     <string name="tile_label">AirPods Modus</string>
+    <string name="tile_panel_label">AirPods Control</string>
+    <string name="tile_ca_label">AirPods Gespräch</string>
     <string name="notification_channel_name">AirPods Pro 2 Verbindung</string>
     <string name="notification_channel_desc">Zeigt Akkustand, aktiven Geräuschmodus und Schnellaktionen</string>
 </resources>

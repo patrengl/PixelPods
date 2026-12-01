@@ -47,18 +47,24 @@ import de.pixelpods.core.service.PodsForegroundService
 private val KEY_NOISE_MODE = ActionParameters.Key<Int>("noise_mode_byte")
 
 /**
- * Responsives Material-You-Homescreen-Widget für das Pixel 8 Pro:
- * - Kompakt-Pille (4x1): Akku + schnelle 1-Tap-Umschalter (ANC / Adaptiv / Transparenz)
- * - Standard-Karte (4x2): L / R / Case Akku + alle 4 Geräuschkontroll-Modi
- * - Pro-Steuerkarte (4x3): Zusätzlich Konversationserkennung, Call-Transparenz & Mikrofon-Wahl
+ * Voll-responsives Material-You-Homescreen-Widget für das Pixel 8 Pro (1x1 bis 4x3):
+ * - 1×1 Schnellschalter: 1-Tap Zyklus-Umschalter + Akku
+ * - 2×1 Kompakt-Pille: Akku + 1-Tap Modus-Button
+ * - 2×2 Quadrat-Karte: L/R/Case-Akku + 2×2-Raster (ANC / Adaptiv / Transparenz / Aus)
+ * - 4×1 Leisten-Pille: Akku + 3 direkte Modus-Buttons
+ * - 4×2 Standard-Karte: Header + alle 4 Geräuschmodi
+ * - 4×3 Pro-Karte: Zusätzlich Konversationserkennung, Call-Transparenz & Mikrofonwahl
  */
-class PodsGlanceWidget : GlanceAppWidget() {
+open class PodsGlanceWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
-            COMPACT_PILL,
-            STANDARD_CARD,
-            EXPANDED_PRO_CARD
+            MINI_1X1,
+            MINI_2X1,
+            SQUARE_2X2,
+            COMPACT_PILL_4X1,
+            STANDARD_CARD_4X2,
+            EXPANDED_PRO_CARD_4X3
         )
     )
 
@@ -75,9 +81,36 @@ class PodsGlanceWidget : GlanceAppWidget() {
     @Composable
     private fun WidgetRoot(context: Context, state: PodsUiState) {
         val size = LocalSize.current
-        val isExpanded = size.height >= 185.dp
-        val isCompactPill = size.height < 105.dp
+        val w = size.width
+        val h = size.height
 
+        when {
+            // 1x1 Mini-Kachel
+            w < 108.dp && h < 108.dp -> Mini1x1Layout(state)
+
+            // 2x1 oder schmales 1x2 Layout
+            w < 220.dp && h < 108.dp -> Mini2x1Layout(context, state)
+
+            // 2x2 Quadrat-Widget (oder 2x3)
+            w < 220.dp && h >= 108.dp -> Square2x2Layout(context, state)
+
+            // 4x1 schmale Leiste
+            h < 108.dp -> CompactPillLayout(context, state)
+
+            // 4x3 große Pro-Steuerkarte
+            h >= 185.dp -> RegularCardContainer {
+                ExpandedProCardLayout(context, state)
+            }
+
+            // 4x2 Standard-Karte
+            else -> RegularCardContainer {
+                StandardCardLayout(context, state)
+            }
+        }
+    }
+
+    @Composable
+    private fun RegularCardContainer(content: @Composable () -> Unit) {
         Box(
             modifier = GlanceModifier
                 .fillMaxSize()
@@ -85,57 +118,254 @@ class PodsGlanceWidget : GlanceAppWidget() {
                 .background(GlanceTheme.colors.widgetBackground)
                 .padding(12.dp)
         ) {
-            when {
-                isCompactPill -> CompactPillLayout(context, state)
-                isExpanded -> ExpandedProCardLayout(context, state)
-                else -> StandardCardLayout(context, state)
+            content()
+        }
+    }
+
+    /**
+     * 1×1 Pixel-Schnellschalter: 1-Tap wechselt sofort in den nächsten Modus!
+     */
+    @Composable
+    private fun Mini1x1Layout(state: PodsUiState) {
+        val isActive = state.noiseMode != NoiseControlMode.OFF
+        val bg = if (isActive) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.widgetBackground
+        val fg = if (isActive) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.onSurface
+
+        val batText = state.battery.lowestPodLevel?.let { "$it%" }
+            ?: state.battery.case.levelPercent?.let { "C $it%" }
+            ?: "Tippen"
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(24.dp)
+                .background(bg)
+                .clickable(actionRunCallback<CycleNoiseModeCallback>())
+                .padding(6.dp)
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = state.noiseMode.shortLabelDe,
+                    style = TextStyle(
+                        color = fg,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    ),
+                    maxLines = 1
+                )
+                Spacer(GlanceModifier.height(2.dp))
+                Text(
+                    text = batText,
+                    style = TextStyle(
+                        color = fg,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp
+                    ),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    /**
+     * 2×1 Kompakt-Pille: Links Akkustände (öffnet App), Rechts direkter 1-Tap Modus-Umschalter.
+     */
+    @Composable
+    private fun Mini2x1Layout(context: Context, state: PodsUiState) {
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(24.dp)
+                .background(GlanceTheme.colors.widgetBackground)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
+                ) {
+                    Text(
+                        text = "AirPods",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        ),
+                        maxLines = 1
+                    )
+                    val l = state.battery.left.levelPercent?.let { "L$it%" } ?: "L–"
+                    val r = state.battery.right.levelPercent?.let { "R$it%" } ?: "R–"
+                    Text(
+                        text = "$l · $r",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 11.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(GlanceModifier.width(6.dp))
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = GlanceModifier
+                        .cornerRadius(16.dp)
+                        .background(GlanceTheme.colors.primary)
+                        .clickable(actionRunCallback<CycleNoiseModeCallback>())
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = state.noiseMode.shortLabelDe,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 2×2 Quadrat-Widget im Pixel-Stil:
+     * Oben kompakte L/R/Case-Akkuzeile, darunter 2×2-Raster mit allen 4 Modi!
+     */
+    @Composable
+    private fun Square2x2Layout(context: Context, state: PodsUiState) {
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(24.dp)
+                .background(GlanceTheme.colors.widgetBackground)
+                .padding(10.dp)
+        ) {
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                Column(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
+                ) {
+                    val l = state.battery.left.levelPercent?.let { "L $it%" } ?: "L –"
+                    val r = state.battery.right.levelPercent?.let { "R $it%" } ?: "R –"
+                    val c = state.battery.case.levelPercent?.let { "C $it%" } ?: "C –"
+                    Text(
+                        text = "AirPods Pro 2",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        ),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "$l · $r · $c",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 10.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(GlanceModifier.height(6.dp))
+
+                // 2x2 Modus-Raster: [ANC | Adaptiv] / [Transp. | Aus]
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ModeChip(
+                        label = NoiseControlMode.ANC.shortLabelDe,
+                        selected = state.noiseMode == NoiseControlMode.ANC,
+                        mode = NoiseControlMode.ANC,
+                        modifier = GlanceModifier.defaultWeight().padding(vertical = 8.dp)
+                    )
+                    Spacer(GlanceModifier.width(5.dp))
+                    ModeChip(
+                        label = NoiseControlMode.ADAPTIVE.shortLabelDe,
+                        selected = state.noiseMode == NoiseControlMode.ADAPTIVE,
+                        mode = NoiseControlMode.ADAPTIVE,
+                        modifier = GlanceModifier.defaultWeight().padding(vertical = 8.dp)
+                    )
+                }
+
+                Spacer(GlanceModifier.height(5.dp))
+
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ModeChip(
+                        label = NoiseControlMode.TRANSPARENCY.shortLabelDe,
+                        selected = state.noiseMode == NoiseControlMode.TRANSPARENCY,
+                        mode = NoiseControlMode.TRANSPARENCY,
+                        modifier = GlanceModifier.defaultWeight().padding(vertical = 8.dp)
+                    )
+                    Spacer(GlanceModifier.width(5.dp))
+                    ModeChip(
+                        label = NoiseControlMode.OFF.shortLabelDe,
+                        selected = state.noiseMode == NoiseControlMode.OFF,
+                        mode = NoiseControlMode.OFF,
+                        modifier = GlanceModifier.defaultWeight().padding(vertical = 8.dp)
+                    )
+                }
             }
         }
     }
 
     @Composable
     private fun CompactPillLayout(context: Context, state: PodsUiState) {
-        Row(
-            modifier = GlanceModifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = GlanceModifier
-                    .defaultWeight()
-                    .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
+        RegularCardContainer {
+            Row(
+                modifier = GlanceModifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = state.metadata.name,
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    ),
-                    maxLines = 1
-                )
-                Text(
-                    text = formatBatterySummary(state),
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 11.sp
-                    ),
-                    maxLines = 1
-                )
-            }
+                Column(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
+                ) {
+                    Text(
+                        text = state.metadata.name,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        ),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = formatBatterySummary(state),
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 11.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
 
-            val quickModes = listOf(
-                NoiseControlMode.ANC,
-                NoiseControlMode.ADAPTIVE,
-                NoiseControlMode.TRANSPARENCY
-            )
-            quickModes.forEach { mode ->
-                Spacer(GlanceModifier.width(4.dp))
-                ModeChip(
-                    label = mode.shortLabelDe,
-                    selected = state.noiseMode == mode,
-                    mode = mode,
-                    modifier = GlanceModifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                val quickModes = listOf(
+                    NoiseControlMode.ANC,
+                    NoiseControlMode.ADAPTIVE,
+                    NoiseControlMode.TRANSPARENCY
                 )
+                quickModes.forEach { mode ->
+                    Spacer(GlanceModifier.width(4.dp))
+                    ModeChip(
+                        label = mode.shortLabelDe,
+                        selected = state.noiseMode == mode,
+                        mode = mode,
+                        modifier = GlanceModifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
     }
@@ -157,7 +387,6 @@ class PodsGlanceWidget : GlanceAppWidget() {
             ModeButtonsRow(state)
             Spacer(GlanceModifier.height(10.dp))
 
-            // Zusatzreihe für Gesprächserkennung & Telefonie-Schnellsteuerung
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -351,11 +580,17 @@ class PodsGlanceWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val COMPACT_PILL = DpSize(240.dp, 64.dp)
-        private val STANDARD_CARD = DpSize(260.dp, 130.dp)
-        private val EXPANDED_PRO_CARD = DpSize(260.dp, 200.dp)
+        private val MINI_1X1 = DpSize(56.dp, 56.dp)
+        private val MINI_2X1 = DpSize(120.dp, 56.dp)
+        private val SQUARE_2X2 = DpSize(120.dp, 120.dp)
+        private val COMPACT_PILL_4X1 = DpSize(240.dp, 64.dp)
+        private val STANDARD_CARD_4X2 = DpSize(260.dp, 130.dp)
+        private val EXPANDED_PRO_CARD_4X3 = DpSize(260.dp, 200.dp)
     }
 }
+
+class PodsMini1x1GlanceWidget : PodsGlanceWidget()
+class PodsSquare2x2GlanceWidget : PodsGlanceWidget()
 
 class SetNoiseModeCallback : ActionCallback {
     override suspend fun onAction(
@@ -367,6 +602,17 @@ class SetNoiseModeCallback : ActionCallback {
         val mode = NoiseControlMode.fromAapByte(rawByte) ?: return
         PodsForegroundService.startOrConnect(context)
         (context.applicationContext as PixelPodsApp).repository.setNoiseControlMode(mode)
+    }
+}
+
+class CycleNoiseModeCallback : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        PodsForegroundService.startOrConnect(context)
+        (context.applicationContext as PixelPodsApp).repository.cycleNoiseControlMode()
     }
 }
 
