@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Bluetooth Classic (L2CAP PSM 0x1001 AAP + A2DP/HFP) & BLE Proximity Beacons -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation"
-        tools:targetApi="s" />
+        android:usesPermissionFlags="neverForLocation" />
+
+    <!-- Passive Closed-Case BLE Monitoring nach Geräteneustart wiederherstellen -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Foreground Service for active AirPods connection -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -31,7 +32,6 @@
 
     <application
         android:name=".PixelPodsApp"
-        android:allowBackup="true"
         android:icon="@drawable/ic_launcher_pods"
         android:roundIcon="@drawable/ic_launcher_pods"
         android:label="@string/app_name"
@@ -65,6 +65,19 @@
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
                 <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Hardware-offloaded BLE Receiver for Closed-Case AirPods Pro 2 Battery Updates -->
+        <receiver
+            android:name=".core.service.BlePassiveMonitorReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="de.pixelpods.action.BLE_PASSIVE_RESULT" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
             </intent-filter>
         </receiver>
 

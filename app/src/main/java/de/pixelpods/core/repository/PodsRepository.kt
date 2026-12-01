@@ -5,11 +5,11 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanResult
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.os.Build
 import android.os.SystemClock
 import android.service.quicksettings.TileService
 import android.telecom.TelecomManager
@@ -19,13 +19,17 @@ import androidx.glance.appwidget.updateAll
 import de.pixelpods.core.bluetooth.AapIncomingEvent
 import de.pixelpods.core.bluetooth.AapL2capClient
 import de.pixelpods.core.bluetooth.AapProtocol
+import de.pixelpods.core.bluetooth.BatteryStateMerger
+import de.pixelpods.core.bluetooth.BleDetectedPods
 import de.pixelpods.core.bluetooth.BleProximityScanner
 import de.pixelpods.core.media.InEarMediaController
 import de.pixelpods.core.media.MediaControlAction
 import de.pixelpods.core.model.AapConnectionStatus
 import de.pixelpods.core.model.CallEnhancerSettings
+import de.pixelpods.core.model.CaseLidState
 import de.pixelpods.core.model.MicrophoneMode
 import de.pixelpods.core.model.NoiseControlMode
+import de.pixelpods.core.model.PodsBatteryState
 import de.pixelpods.core.model.PodsUiState
 import de.pixelpods.core.telephony.HeadGestureDetector
 import de.pixelpods.core.telephony.HeadGestureType
@@ -33,6 +37,7 @@ import de.pixelpods.core.telephony.PhoneCallPhase
 import de.pixelpods.core.telephony.SmartCallSessionCoordinator
 import de.pixelpods.ui.tile.NoiseControlTileService
 import de.pixelpods.ui.widget.PodsGlanceWidget
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,7 +49,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Zentrales Repository für alle AirPods-Pro-2-Funktionen, Widget-Synchronisation und Telefonie.
+ * Zentrales Repository für alle AirPods-Pro-2-Funktionen, IRK/AES-gesicherte Closed-Case-Akkuanzeige,
+ * Widget-Synchronisation und Telefonie.
  */
 class PodsRepository(private val appContext: Context) {
 
@@ -64,16 +70,27 @@ class PodsRepository(private val appContext: Context) {
     private val _state = MutableStateFlow(PodsUiState())
     val state: StateFlow<PodsUiState> = _state.asStateFlow()
 
+    private val initCompleted = CompletableDeferred<Unit>()
+    private var lastExactBatteryMonoMs: Long = -1_000_000L
     private var savedMediaVolumeBeforeDucking: Int? = null
 
     init {
         scope.launch {
             val saved = prefsStore.configFlow.first()
+            bleScanner.updateKeys(saved.irkBytes, saved.encKeyBytes)
+
             val stemModes = NoiseControlMode.fromStemMask(saved.stemCycleMask).ifEmpty {
                 setOf(NoiseControlMode.ANC, NoiseControlMode.ADAPTIVE, NoiseControlMode.TRANSPARENCY)
             }
+            if (saved.cachedBattery.isExactOnePercent) {
+                lastExactBatteryMonoMs = SystemClock.elapsedRealtime()
+            }
+
             _state.update {
                 it.copy(
+                    hasBleKeys = saved.irkBytes != null && saved.encKeyBytes != null,
+                    battery = saved.cachedBattery,
+                    lastBatteryUpdateEpochMs = saved.lastBatteryEpochMs,
                     noiseMode = saved.lastNoiseMode,
                     adaptiveNoiseStrength = saved.adaptiveNoiseStrength,
                     conversationAwarenessEnabled = saved.conversationAwarenessEnabled,
@@ -84,6 +101,12 @@ class PodsRepository(private val appContext: Context) {
                     callSettings = saved.callSettings
                 )
             }
+            initCompleted.complete(Unit)
+
+            if (hasBluetoothPermissions()) {
+                bleScanner.registerPassiveClosedCaseScan()
+            }
+            refreshSystemSurfaces()
         }
 
         // AAP Verbindungsstatus beobachten
@@ -110,24 +133,10 @@ class PodsRepository(private val appContext: Context) {
             }
         }
 
-        // BLE Proximity Beacons als schnellen Akku-/Deckel-Kanal beobachten
+        // Aktive BLE Proximity Beacons beobachten
         scope.launch {
             bleScanner.detections.collect { detection ->
-                _state.update { current ->
-                    // Überschreibe 1%-genaue AAP-Batteriewerte nicht mit 10%-BLE-Schätzwerten, solange AAP aktiv ist
-                    val updatedBattery = if (current.aapStatus is AapConnectionStatus.Connected &&
-                        current.battery.isExactOnePercent
-                    ) {
-                        current.battery
-                    } else {
-                        detection.beacon.battery
-                    }
-                    current.copy(
-                        battery = updatedBattery,
-                        lastLidOpenCount = detection.beacon.lidFlipCount,
-                        rssiDbm = detection.rssi
-                    )
-                }
+                applyBleDetection(detection)
                 refreshSystemSurfaces()
             }
         }
@@ -145,12 +154,46 @@ class PodsRepository(private val appContext: Context) {
         return connectGranted && scanGranted
     }
 
+    fun ensureBackgroundClosedCaseMonitoring() {
+        if (!hasBluetoothPermissions()) return
+        scope.launch {
+            initCompleted.await()
+            bleScanner.registerPassiveClosedCaseScan()
+        }
+    }
+
+    /**
+     * Verarbeitet im Hintergrund empfangene Hardware-gefilterte BLE-Pakete (z. B. vom
+     * geschlossenen AirPods-Pro-2-Case in der Tasche oder auf dem Ladepad).
+     */
+    fun onPassiveBleScanResults(results: List<ScanResult>, onComplete: () -> Unit) {
+        scope.launch {
+            try {
+                initCompleted.await()
+                var anyUpdated = false
+                for (result in results) {
+                    val detected = bleScanner.processScanResult(result)
+                    if (detected != null) {
+                        applyBleDetection(detected)
+                        anyUpdated = true
+                    }
+                }
+                if (anyUpdated) {
+                    refreshSystemSurfaces()
+                }
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun connectToPairedAirPods() {
         if (!hasBluetoothPermissions()) return
         bleScanner.startScanning(lowLatency = false)
 
         scope.launch {
+            initCompleted.await()
             val adapter = bluetoothManager?.adapter ?: return@launch
             val connectedDevices = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT) +
                 adapter.bondedDevices.orEmpty().filter { isLikelyAirPods(it) && isClassicConnected(it) }
@@ -168,12 +211,16 @@ class PodsRepository(private val appContext: Context) {
         if (!hasBluetoothPermissions()) return
         bleScanner.startScanning(lowLatency = false)
         scope.launch {
+            initCompleted.await()
             aapClient.connect(device)
         }
     }
 
     fun onDeviceDisconnected() {
         aapClient.disconnect()
+        // WICHTIG: Aktiven High-Duty-Scan beenden, aber passiven Hardware-BLE-Scan für das
+        // geschlossene AirPods-Pro-2-Case weiterlaufen lassen!
+        bleScanner.stopActiveScanningKeepPassive()
         inEarController.reset()
         gestureDetector.reset()
         _state.update {
@@ -186,9 +233,6 @@ class PodsRepository(private val appContext: Context) {
         scope.launch { refreshSystemSurfaces() }
     }
 
-    /**
-     * Sofortiger 1-Tap-Moduswechsel aus App, Homescreen-Widget oder Quick-Settings-Tile.
-     */
     fun setNoiseControlMode(mode: NoiseControlMode) {
         _state.update { it.copy(noiseMode = mode) }
         scope.launch {
@@ -198,9 +242,6 @@ class PodsRepository(private val appContext: Context) {
         }
     }
 
-    /**
-     * Schaltet zum nächsten Modus im konfigurierten Stiel-Zyklus weiter (genutzt von Quick-Settings-Kachel).
-     */
     fun cycleNoiseControlMode() {
         val currentState = _state.value
         val orderedCycle = NoiseControlMode.entries.filter { it in currentState.stemCycleModes }
@@ -231,7 +272,7 @@ class PodsRepository(private val appContext: Context) {
     fun toggleStemCycleMode(mode: NoiseControlMode) {
         val current = _state.value.stemCycleModes
         val updated = if (mode in current) {
-            if (current.size <= 2) return // Mindestens 2 Modi erforderlich
+            if (current.size <= 2) return
             current - mode
         } else {
             current + mode
@@ -283,9 +324,6 @@ class PodsRepository(private val appContext: Context) {
         updateCallEnhancerSettings(_state.value.callSettings.copy(preferredMicMode = mode))
     }
 
-    /**
-     * Aufgerufen vom PodsForegroundService, wenn sich Telefonie- oder VoIP-Modus ändert.
-     */
     fun onPhoneCallPhaseUpdated(phase: PhoneCallPhase) {
         val current = _state.value
         val packets = callCoordinator.onCallPhaseChanged(
@@ -311,6 +349,58 @@ class PodsRepository(private val appContext: Context) {
         }
     }
 
+    private suspend fun applyBleDetection(detection: BleDetectedPods) {
+        // Während AAP aktiv verbunden ist, akzeptieren wir aus BLE nur IRK-verifizierte Pakete
+        // (damit z. B. das geschlossene Ladecase seinen eigenen Akkustand weiter melden kann,
+        // während die Ohrhörer im Ohr sind!).
+        val currentStatus = _state.value.aapStatus
+        if (currentStatus is AapConnectionStatus.Connected &&
+            _state.value.hasBleKeys &&
+            !detection.verifiedByIrk
+        ) {
+            return
+        }
+
+        mergeAndPersistBattery(
+            incoming = detection.beacon.battery,
+            lidState = detection.beacon.lidState,
+            lidFlipCount = detection.beacon.lidFlipCount,
+            rssi = detection.rssi
+        )
+    }
+
+    private suspend fun mergeAndPersistBattery(
+        incoming: PodsBatteryState,
+        lidState: CaseLidState? = null,
+        lidFlipCount: Int? = null,
+        rssi: Int? = null
+    ) {
+        val nowMono = SystemClock.elapsedRealtime()
+        val nowEpoch = System.currentTimeMillis()
+        val prev = _state.value.battery
+
+        val merged = BatteryStateMerger.merge(
+            previous = prev,
+            incoming = incoming,
+            previousExactTimestampMs = lastExactBatteryMonoMs,
+            nowMs = nowMono
+        )
+        if (incoming.isExactOnePercent) {
+            lastExactBatteryMonoMs = nowMono
+        }
+
+        _state.update { cur ->
+            cur.copy(
+                battery = merged,
+                lastBatteryUpdateEpochMs = nowEpoch,
+                lidState = lidState?.takeIf { it != CaseLidState.UNKNOWN } ?: cur.lidState,
+                lastLidOpenCount = lidFlipCount ?: cur.lastLidOpenCount,
+                rssiDbm = rssi ?: cur.rssiDbm
+            )
+        }
+        prefsStore.saveCachedBattery(merged, nowEpoch)
+    }
+
     private suspend fun applyStoredPreferencesToPods() {
         val s = _state.value
         if (s.stemCycleModes.size >= 2) {
@@ -331,8 +421,21 @@ class PodsRepository(private val appContext: Context) {
             AapIncomingEvent.HandshakeAck -> Unit
 
             is AapIncomingEvent.BatteryUpdate -> {
-                _state.update { it.copy(battery = event.battery) }
+                mergeAndPersistBattery(incoming = event.battery)
                 refreshSystemSurfaces()
+            }
+
+            is AapIncomingEvent.BleKeysReceived -> {
+                if (event.irk != null || event.encKey != null) {
+                    prefsStore.saveBleKeys(event.irk, event.encKey)
+                    val latest = prefsStore.configFlow.first()
+                    bleScanner.updateKeys(latest.irkBytes, latest.encKeyBytes)
+                    _state.update {
+                        it.copy(hasBleKeys = latest.irkBytes != null && latest.encKeyBytes != null)
+                    }
+                    bleScanner.registerPassiveClosedCaseScan()
+                    refreshSystemSurfaces()
+                }
             }
 
             is AapIncomingEvent.NoiseModeChanged -> {
@@ -402,7 +505,6 @@ class PodsRepository(private val appContext: Context) {
                 }
             }
 
-            is AapIncomingEvent.BleKeysReceived -> Unit
             is AapIncomingEvent.UnknownPacket -> Unit
         }
     }
@@ -450,14 +552,10 @@ class PodsRepository(private val appContext: Context) {
         if (!hasAnswerPerm) return
 
         runCatching {
+            @Suppress("DEPRECATION")
             when (type) {
                 HeadGestureType.NOD_ACCEPT -> telecomManager?.acceptRingingCall()
-                HeadGestureType.SHAKE_REJECT -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        @Suppress("DEPRECATION")
-                        telecomManager?.endCall()
-                    }
-                }
+                HeadGestureType.SHAKE_REJECT -> telecomManager?.endCall()
             }
         }
     }

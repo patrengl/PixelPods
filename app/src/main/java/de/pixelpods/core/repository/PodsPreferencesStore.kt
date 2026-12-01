@@ -6,10 +6,15 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.pixelpods.core.model.CallEnhancerSettings
+import de.pixelpods.core.model.ChargingStatus
+import de.pixelpods.core.model.ComponentBattery
 import de.pixelpods.core.model.MicrophoneMode
 import de.pixelpods.core.model.NoiseControlMode
+import de.pixelpods.core.model.PodsBatteryState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -25,7 +30,11 @@ data class PersistedPodsConfig(
     val inEarAutoPauseEnabled: Boolean = true,
     val oneBudAncEnabled: Boolean = true,
     val caseChargingSoundsEnabled: Boolean = true,
-    val callSettings: CallEnhancerSettings = CallEnhancerSettings()
+    val callSettings: CallEnhancerSettings = CallEnhancerSettings(),
+    val irkBytes: ByteArray? = null,
+    val encKeyBytes: ByteArray? = null,
+    val cachedBattery: PodsBatteryState = PodsBatteryState(),
+    val lastBatteryEpochMs: Long = 0L
 )
 
 class PodsPreferencesStore(private val context: Context) {
@@ -46,6 +55,20 @@ class PodsPreferencesStore(private val context: Context) {
         val CALL_HEAD_GESTURES = booleanPreferencesKey("call_head_gestures")
         val CALL_MIC_MODE = intPreferencesKey("call_mic_mode")
         val CALL_SINGLE_PRESS_MUTE = booleanPreferencesKey("call_single_press_mute")
+
+        // BLE Identity Resolving Key & MagicAccEncKey (für 1%-Akku auch bei geschlossenem Case)
+        val BLE_IRK_HEX = stringPreferencesKey("ble_irk_hex")
+        val BLE_ENC_KEY_HEX = stringPreferencesKey("ble_enc_key_hex")
+
+        // Persistenter Akku-Cache gegen Springen / Verschwinden nach Trennung
+        val BAT_LEFT_LEVEL = intPreferencesKey("bat_left_level")
+        val BAT_LEFT_CHARGING = booleanPreferencesKey("bat_left_charging")
+        val BAT_RIGHT_LEVEL = intPreferencesKey("bat_right_level")
+        val BAT_RIGHT_CHARGING = booleanPreferencesKey("bat_right_charging")
+        val BAT_CASE_LEVEL = intPreferencesKey("bat_case_level")
+        val BAT_CASE_CHARGING = booleanPreferencesKey("bat_case_charging")
+        val BAT_IS_EXACT = booleanPreferencesKey("bat_is_exact")
+        val BAT_UPDATED_EPOCH_MS = longPreferencesKey("bat_updated_epoch_ms")
     }
 
     val configFlow: Flow<PersistedPodsConfig> = context.dataStore.data.map { prefs ->
@@ -54,6 +77,13 @@ class PodsPreferencesStore(private val context: Context) {
         val micByte = (prefs[Keys.CALL_MIC_MODE] ?: MicrophoneMode.AUTO.aapValue.toInt()).toByte()
         val defaultMask = NoiseControlMode.toStemMask(
             setOf(NoiseControlMode.ANC, NoiseControlMode.ADAPTIVE, NoiseControlMode.TRANSPARENCY)
+        )
+
+        val cachedBat = PodsBatteryState(
+            left = restoreBattery(prefs[Keys.BAT_LEFT_LEVEL], prefs[Keys.BAT_LEFT_CHARGING] ?: false),
+            right = restoreBattery(prefs[Keys.BAT_RIGHT_LEVEL], prefs[Keys.BAT_RIGHT_CHARGING] ?: false),
+            case = restoreBattery(prefs[Keys.BAT_CASE_LEVEL], prefs[Keys.BAT_CASE_CHARGING] ?: false),
+            isExactOnePercent = prefs[Keys.BAT_IS_EXACT] ?: false
         )
 
         PersistedPodsConfig(
@@ -73,8 +103,42 @@ class PodsPreferencesStore(private val context: Context) {
                 headGesturesForCalls = prefs[Keys.CALL_HEAD_GESTURES] ?: true,
                 preferredMicMode = MicrophoneMode.fromAapByte(micByte),
                 singlePressMuteInCall = prefs[Keys.CALL_SINGLE_PRESS_MUTE] ?: true
-            )
+            ),
+            irkBytes = prefs[Keys.BLE_IRK_HEX]?.let(::decodeHexBytes)?.takeIf { it.size == 16 },
+            encKeyBytes = prefs[Keys.BLE_ENC_KEY_HEX]?.let(::decodeHexBytes)?.takeIf { it.size == 16 },
+            cachedBattery = cachedBat,
+            lastBatteryEpochMs = prefs[Keys.BAT_UPDATED_EPOCH_MS] ?: 0L
         )
+    }
+
+    suspend fun saveBleKeys(irk: ByteArray?, encKey: ByteArray?) {
+        context.dataStore.edit { prefs ->
+            if (irk != null && irk.size == 16) {
+                prefs[Keys.BLE_IRK_HEX] = encodeHexBytes(irk)
+            }
+            if (encKey != null && encKey.size == 16) {
+                prefs[Keys.BLE_ENC_KEY_HEX] = encodeHexBytes(encKey)
+            }
+        }
+    }
+
+    suspend fun saveCachedBattery(battery: PodsBatteryState, updatedEpochMs: Long) {
+        context.dataStore.edit { prefs ->
+            battery.left.levelPercent?.let {
+                prefs[Keys.BAT_LEFT_LEVEL] = it
+                prefs[Keys.BAT_LEFT_CHARGING] = battery.left.status.isCharging
+            }
+            battery.right.levelPercent?.let {
+                prefs[Keys.BAT_RIGHT_LEVEL] = it
+                prefs[Keys.BAT_RIGHT_CHARGING] = battery.right.status.isCharging
+            }
+            battery.case.levelPercent?.let {
+                prefs[Keys.BAT_CASE_LEVEL] = it
+                prefs[Keys.BAT_CASE_CHARGING] = battery.case.status.isCharging
+            }
+            prefs[Keys.BAT_IS_EXACT] = battery.isExactOnePercent
+            prefs[Keys.BAT_UPDATED_EPOCH_MS] = updatedEpochMs
+        }
     }
 
     suspend fun saveLastNoiseMode(mode: NoiseControlMode) {
@@ -115,5 +179,26 @@ class PodsPreferencesStore(private val context: Context) {
             prefs[Keys.CALL_MIC_MODE] = settings.preferredMicMode.aapValue.toInt()
             prefs[Keys.CALL_SINGLE_PRESS_MUTE] = settings.singlePressMuteInCall
         }
+    }
+
+    private fun restoreBattery(level: Int?, isCharging: Boolean): ComponentBattery {
+        if (level == null || level !in 0..100) return ComponentBattery()
+        return ComponentBattery(
+            levelPercent = level,
+            status = if (isCharging) ChargingStatus.CHARGING else ChargingStatus.DISCHARGING
+        )
+    }
+
+    private fun encodeHexBytes(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+
+    private fun decodeHexBytes(hex: String): ByteArray? {
+        val clean = hex.trim()
+        if (clean.length % 2 != 0) return null
+        return runCatching {
+            ByteArray(clean.length / 2) { idx ->
+                clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
     }
 }

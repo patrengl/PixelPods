@@ -95,12 +95,13 @@ object AapProtocol {
     )
 
     /**
-     * Fragt Identity Resolving Key (IRK) und BLE-Verschlüsselungsschlüssel ab (Opcode 0x0030).
+     * Fragt Identity Resolving Key (IRK = 0x01) und BLE-Verschlüsselungsschlüssel
+     * (MagicAccEncKey = 0x04 -> Bitmaske 0x05) ab (Opcode 0x0030).
      */
     fun buildRequestBleKeys(): ByteArray = byteArrayOf(
         0x04, 0x00, 0x04, 0x00,
         0x30, 0x00,
-        0x00, 0x00, 0x00, 0x00
+        0x05, 0x00
     )
 
     /**
@@ -413,13 +414,30 @@ object AapProtocol {
     }
 
     private fun parseBleKeysPacket(packet: ByteArray): AapIncomingEvent {
-        // Strukturiertes 71-Byte-Paket (Opcode 0x0031) mit 16-Byte IRK & 16-Byte ENC Key
-        if (packet.size >= 48) {
-            val irk = packet.copyOfRange(16, 32)
-            val encKey = packet.copyOfRange(32, 48)
-            return AapIncomingEvent.BleKeysReceived(irk = irk, encKey = encKey)
+        // TLV-Antwort (Opcode 0x0031, z. B. 47 Bytes auf AirPods Pro 2):
+        // [0..5] Header (04 00 04 00 31 00), [6] keyCount, danach je Key:
+        // [offset] keyType (0x01 = IRK, 0x04 = ENC_KEY), [offset+1] 0x00,
+        // [offset+2] keyLen (0x10 = 16), [offset+3] 0x00, [offset+4 .. offset+4+keyLen] Bytes
+        if (packet.size < 7) return AapIncomingEvent.BleKeysReceived(irk = null, encKey = null)
+        val keyCount = packet[6].toInt() and 0xFF
+        var offset = 7
+        var irk: ByteArray? = null
+        var encKey: ByteArray? = null
+
+        repeat(keyCount) {
+            if (offset + 4 > packet.size) return@repeat
+            val keyType = packet[offset].toInt() and 0xFF
+            val keyLength = packet[offset + 2].toInt() and 0xFF
+            offset += 4
+            if (keyLength <= 0 || offset + keyLength > packet.size) return@repeat
+            val keyBytes = packet.copyOfRange(offset, offset + keyLength)
+            when (keyType) {
+                0x01 -> if (keyLength == 16) irk = keyBytes
+                0x04 -> if (keyLength == 16) encKey = keyBytes
+            }
+            offset += keyLength
         }
-        return AapIncomingEvent.BleKeysReceived(irk = null, encKey = null)
+        return AapIncomingEvent.BleKeysReceived(irk = irk, encKey = encKey)
     }
 
     private fun parseHeadTrackingPacket(packet: ByteArray): AapIncomingEvent? {

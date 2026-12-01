@@ -207,7 +207,11 @@ class PodsGlanceWidget : GlanceAppWidget() {
                         if (state.isCallActive) "Im Telefonat" else "AAP Verbunden"
                     is AapConnectionStatus.BleFallbackOnly -> "BLE-Modus"
                     is AapConnectionStatus.Connecting -> "Verbinde…"
-                    else -> "Getrennt (Tippen)"
+                    else -> when {
+                        state.lidState.labelDe.isNotBlank() -> state.lidState.labelDe
+                        state.hasBleKeys -> "Im Case (BLE 1%)"
+                        else -> "Getrennt"
+                    }
                 }
                 Text(
                     text = "${state.metadata.name}  ·  $statusTag",

@@ -256,7 +256,10 @@ private fun HeroConnectionAndBatteryCard(
                                     is AapConnectionStatus.Connecting -> "Verbinde AAP-Kanal…"
                                     is AapConnectionStatus.BleFallbackOnly -> "Nur BLE-Lesemodus"
                                     is AapConnectionStatus.Error -> st.message
-                                    AapConnectionStatus.Disconnected -> "Nicht verbunden"
+                                    AapConnectionStatus.Disconnected ->
+                                        if (state.lidState.labelDe.isNotBlank()) state.lidState.labelDe
+                                        else if (state.hasBleKeys) "Standby · Closed-Case BLE aktiv"
+                                        else "Nicht verbunden"
                                 }
                             )
                             if (state.metadata.firmwareVersion.isNotBlank()) {
@@ -270,6 +273,32 @@ private fun HeroConnectionAndBatteryCard(
                         )
                     }
                 }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                color = if (state.hasBleKeys) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (state.hasBleKeys) {
+                        "IRK & AES-Schlüssel aktiv: 1%-genaue Akkuanzeige auch getrennt & bei geschlossenem Case."
+                    } else {
+                        "Tipp: Verbinde die AirPods einmal kurz aktiv, damit PixelPods den IRK- & AES-Schlüssel für die 1%-Closed-Case-Anzeige speichert."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.hasBleKeys) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
 
             if (state.aapStatus is AapConnectionStatus.BleFallbackOnly) {
@@ -288,7 +317,7 @@ private fun HeroConnectionAndBatteryCard(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

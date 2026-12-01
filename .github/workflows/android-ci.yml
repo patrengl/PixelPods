@@ -31,14 +31,16 @@ jobs:
       - name: Run Unit Tests, Lint & Build Debug APK
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug
 
-      - name: Rename APK for easy phone download
-        run: cp app/build/outputs/apk/debug/app-debug.apk PixelPods-v1.0.0.apk
+      - name: Prepare named APK
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME:-dev}"
+          cp app/build/outputs/apk/debug/app-debug.apk "PixelPods-${TAG_NAME}.apk"
 
       - name: Upload PixelPods APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PixelPods-apk
-          path: PixelPods-v1.0.0.apk
+          path: "PixelPods-*.apk"
 
       - name: Publish GitHub Release with APK
         if: startsWith(github.ref, 'refs/tags/v')
@@ -46,11 +48,15 @@ jobs:
         with:
           name: "PixelPods ${{ github.ref_name }} (Pixel 8 Pro × AirPods Pro 2)"
           body: |
-            Installierbares Android-Paket (**PixelPods**) für **Google Pixel 8 Pro** (ab Android 16 QPR3 / Android 17 ohne Root):
-            - **1-Tap Moduswechsel** (*ANC*, *Adaptives Audio 0–100 %*, *Transparenz*, *Aus*) über Apples AAP-Protokoll (`L2CAP PSM 0x1001`)
-            - **Responsives Material-You-Homescreen-Widget** (*4×1 Pille*, *4×2 Karte*, *4×3 Pro-Karte*) & **Quick-Settings-Kachel**
-            - **Smart Call Enhancer**: Auto-Transparenz bei Mobilfunk- & WhatsApp/VoIP-Gesprächen, Pausieren der Konversationserkennung im Call, H2-Sprachklarheit, Kopfgesten (Nicken = Annehmen, Schütteln = Ablehnen) & feste Mikrofon-Seitenwahl
+            Update **PixelPods ${{ github.ref_name }}** für **Google Pixel 8 Pro** (ab Android 16 QPR3 / Android 17 ohne Root):
+            - **NEU in v1.1.0 – Stabile 1%-Akkuanzeige auch getrennt & bei geschlossenem Case:**
+              - Automatischer Abruf & Speicherung von **Identity Resolving Key (`IRK`)** und **`MagicAccEncKey` (`0x0030` / `0x0031`)** beim ersten Verbinden
+              - **AES-128-ECB Entschlüsselung** der 1%-genauen BLE-Akkudaten (Links, Rechts & Case) ohne aktive Bluetooth-Audioverbindung
+              - **Kryptografischer RPA-Adressfilter (`RpaAddressResolver`)** verhindert jegliches Springen durch fremde Apple-Geräte + Fix für Links/Rechts-Nibble-Wechsel
+              - **Hardware-gefilterter Hintergrund-BLE-Scan (`PendingIntent`) + Komponenten-Cache** empfängt Status-Pings des geschlossenen AirPods-Pro-2-Cases energiesparend im Hintergrund
+            - **1-Tap Moduswechsel** (*ANC*, *Adaptives Audio 0–100 %*, *Transparenz*, *Aus*) im Material-You-Homescreen-Widget & Quick-Settings-Tile
+            - **Smart Call Enhancer** für deutlich besseres Telefonieren (Auto-Transparenz, CA-Pause bei WhatsApp/VoIP, H2-Sprachklarheit, Kopfgesten & feste Mikrofonwahl)
 
-            ### Direktinstallation am Smartphone (Pixel 8 Pro)
-            Tippe unten unter **Assets** einfach auf **`PixelPods-v1.0.0.apk`**, lade die Datei in Chrome herunter und öffne sie zur Installation.
-          files: PixelPods-v1.0.0.apk
+            ### Direktinstallation / Update am Smartphone (Pixel 8 Pro)
+            Tippe unten unter **Assets** auf **`PixelPods-${{ github.ref_name }}.apk`** und installiere sie. *(Hinweis: Falls Android beim Wechsel von v1.0.0 „Paketkonflikt“ meldet, weil jede GitHub-Actions-VM einen frischen Debug-Schlüssel nutzt, deinstalliere kurz die alte PixelPods-Version und installiere v1.1.0 neu.)*
+          files: "PixelPods-${{ github.ref_name }}.apk"

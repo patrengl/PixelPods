@@ -53,7 +53,6 @@ enum class NoiseControlMode(
 
 /**
  * Mikrofon-Zuweisung über AAP Sub-Opcode 0x01.
- * Feste Seitenwahl verhindert auf Android häufiges Fehl-Umschalten bei Seitenwind.
  */
 enum class MicrophoneMode(val aapValue: Byte, val labelDe: String) {
     AUTO(0x00, "Automatisch wechseln"),
@@ -76,6 +75,13 @@ enum class PodPlacement(val aapValue: Byte, val labelDe: String) {
         fun fromAapByte(value: Byte): PodPlacement =
             entries.firstOrNull { it.aapValue == value } ?: UNKNOWN
     }
+}
+
+enum class CaseLidState(val labelDe: String) {
+    OPEN("Case offen"),
+    CLOSED("Case geschlossen"),
+    NOT_IN_CASE("Außerhalb"),
+    UNKNOWN("")
 }
 
 enum class ChargingStatus(val aapValue: Byte) {
@@ -150,8 +156,11 @@ data class CallEnhancerSettings(
 data class PodsUiState(
     val aapStatus: AapConnectionStatus = AapConnectionStatus.Disconnected,
     val isClassicAudioConnected: Boolean = false,
+    val hasBleKeys: Boolean = false,
     val metadata: PodsDeviceMetadata = PodsDeviceMetadata(),
     val battery: PodsBatteryState = PodsBatteryState(),
+    val lastBatteryUpdateEpochMs: Long = 0L,
+    val lidState: CaseLidState = CaseLidState.UNKNOWN,
     val noiseMode: NoiseControlMode = NoiseControlMode.ANC,
     val adaptiveNoiseStrength: Int = 50,
     val conversationAwarenessEnabled: Boolean = true,
