@@ -49,15 +49,11 @@ jobs:
           name: "PixelPods ${{ github.ref_name }} (Pixel 8 Pro × AirPods Pro 2)"
           body: |
             Update **PixelPods ${{ github.ref_name }}** für **Google Pixel 8 Pro** (ab Android 16 QPR3 / Android 17 ohne Root):
-            - **NEU in v1.2.0 – 1×1 & 2×2 Widgets + 3 Quick-Settings-Kacheln:**
-              - **1×1 Mini-Widget:** 1-Tap Modus-Umschalter mit Live-Akkustand auf nur einem Feld
-              - **2×2 Quadrat-Widget:** Kompaktes 2×2-Raster (*ANC*, *Adaptiv*, *Transparenz*, *Aus*) + `L / R / Case` Akku
-              - **3 Kacheln in der Statusleiste (direkt per 1-Tap in der App hinzufügbar!):**
-                1. *AirPods Control*: Öffnet ein Control-Center-Popup direkt über jeder laufenden App (Akku, alle 4 Modi, Gesprächserkennung & Mikrofonwahl)
-                2. *AirPods Modus*: 1-Tap Zyklus-Umschalter mit `L/R %`-Anzeige
-                3. *AirPods Gespräch*: 1-Tap Konversationserkennung Ein/Aus
-            - **Stabile 1%-Akkuanzeige auch getrennt & bei geschlossenem Case (`IRK` + `MagicAccEncKey` AES-128)**
-            - **Smart Call Enhancer** für besseres Telefonieren am Pixel 8 Pro
+            - **NEU in v1.3.0 – Aufgeräumte 3-Tab-App, Live-Kopfbewegung & Closed-Case-BLE-Fixes:**
+              - **Aufgeräumte Normalansicht (`Übersicht`):** Zeigt nur noch die Akkustände (`L / R / Case`) und Grundeinstellungen (Geräuschkontrolle + Konversationserkennung).
+              - **Live Kopf- & AirPod-Bewegung (`Bewegung`-Tab + Direkteinstieg in `Erweitert`):** 50-Hz-IMU-Ausrichtungsanzeige (*Pitch / Yaw / Roll*), Live-Beschleunigungskurve, Nullpunkt-Kalibrierung, Kopfgesten-Test (*Nicken* / *Schütteln*) und alternatives Sensor-Paket.
+              - **Verbesserte Closed-Case-BLE- & AAP-Verbindung:** Schutz vor Androids BLE-Scan-Rate-Limit, Multi-TLV Continuity-Decoder, 27-Byte-Hardware-Filter mit `MATCH_MODE_AGGRESSIVE`, 3-stufiger L2CAP-Connect (Android 16 QPR3 / 17) und Live-Diagnose in `Erweitert`.
+              - **Erweiterte Einstellungen (`Erweitert`):** Smart Call Enhancer, Stiel-Steuerung, Ohrerkennung, Ladecase-Töne, `1×1`/`2×2`/`4×2` Widgets, 3 Quick-Settings-Kacheln & BLE-/AAP-Diagnose.
 
             ### Direktinstallation am Smartphone (Pixel 8 Pro)
             Tippe unten unter **Assets** auf **`PixelPods-${{ github.ref_name }}.apk`**. *(Hinweis: Falls Android beim Drüberinstallieren „Paketkonflikt“ meldet, deinstalliere kurz die vorherige Version und installiere ${{ github.ref_name }} neu.)*

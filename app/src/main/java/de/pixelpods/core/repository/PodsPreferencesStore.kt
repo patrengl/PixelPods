@@ -31,6 +31,7 @@ data class PersistedPodsConfig(
     val oneBudAncEnabled: Boolean = true,
     val caseChargingSoundsEnabled: Boolean = true,
     val callSettings: CallEnhancerSettings = CallEnhancerSettings(),
+    val useAlternateHeadTrackingPacket: Boolean = false,
     val irkBytes: ByteArray? = null,
     val encKeyBytes: ByteArray? = null,
     val cachedBattery: PodsBatteryState = PodsBatteryState(),
@@ -55,6 +56,7 @@ class PodsPreferencesStore(private val context: Context) {
         val CALL_HEAD_GESTURES = booleanPreferencesKey("call_head_gestures")
         val CALL_MIC_MODE = intPreferencesKey("call_mic_mode")
         val CALL_SINGLE_PRESS_MUTE = booleanPreferencesKey("call_single_press_mute")
+        val USE_ALT_HEAD_TRACKING = booleanPreferencesKey("use_alt_head_tracking")
 
         // BLE Identity Resolving Key & MagicAccEncKey (für 1%-Akku auch bei geschlossenem Case)
         val BLE_IRK_HEX = stringPreferencesKey("ble_irk_hex")
@@ -104,6 +106,7 @@ class PodsPreferencesStore(private val context: Context) {
                 preferredMicMode = MicrophoneMode.fromAapByte(micByte),
                 singlePressMuteInCall = prefs[Keys.CALL_SINGLE_PRESS_MUTE] ?: true
             ),
+            useAlternateHeadTrackingPacket = prefs[Keys.USE_ALT_HEAD_TRACKING] ?: false,
             irkBytes = prefs[Keys.BLE_IRK_HEX]?.let(::decodeHexBytes)?.takeIf { it.size == 16 },
             encKeyBytes = prefs[Keys.BLE_ENC_KEY_HEX]?.let(::decodeHexBytes)?.takeIf { it.size == 16 },
             cachedBattery = cachedBat,
@@ -167,6 +170,10 @@ class PodsPreferencesStore(private val context: Context) {
 
     suspend fun saveCaseChargingSounds(enabled: Boolean) {
         context.dataStore.edit { it[Keys.CASE_CHARGING_SOUNDS] = enabled }
+    }
+
+    suspend fun saveUseAlternateHeadTrackingPacket(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_ALT_HEAD_TRACKING] = enabled }
     }
 
     suspend fun saveCallSettings(settings: CallEnhancerSettings) {

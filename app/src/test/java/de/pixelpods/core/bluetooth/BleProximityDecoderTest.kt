@@ -128,4 +128,59 @@ class BleProximityDecoderTest {
         assertNull(decoded.battery.right.levelPercent)
         assertNull(decoded.battery.case.levelPercent)
     }
+
+    @Test
+    fun `extracts and decrypts closed-case 1-percent battery from multi-TLV Apple Continuity frame`() {
+        val encKey = ByteArray(16) { idx -> (0x10 + idx * 5).toByte() }
+        val plainTail = ByteArray(16).apply {
+            this[0] = 0x01
+            this[1] = (0x80 or 72).toByte() // Left = 72% charging
+            this[2] = (0x80 or 81).toByte() // Right = 81% charging
+            this[3] = 53.toByte()           // Case = 53% discharging
+        }
+        val cipher = Cipher.getInstance("AES/ECB/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(encKey, "AES"))
+        val encryptedTail = cipher.doFinal(plainTail)
+
+        // Vorausgehender Nearby-Info TLV (Type 0x10, Len 0x05, 5 Bytes)
+        val nearbyInfoTlv = byteArrayOf(
+            0x10, 0x05, 0x1A, 0x10, 0x00, 0x00, 0x00
+        )
+
+        val proximityHeader = byteArrayOf(
+            0x07, 0x19, 0x01,
+            0x24, 0x20,
+            0x64,          // thisInCase=1, primaryLeft=1, bothInCase=1
+            0x78,          // grob 70% / 80%
+            0x05,          // grob 50% Case
+            0x0B,          // Deckel geschlossen
+            0x00,
+            0x00
+        )
+
+        val combinedMultiTlv = nearbyInfoTlv + proximityHeader + encryptedTail
+        val decoded = BleProximityDecoder.decodeManufacturerData(combinedMultiTlv, encKey)
+
+        assertNotNull(decoded)
+        assertTrue(decoded!!.battery.isExactOnePercent)
+        assertEquals(CaseLidState.CLOSED, decoded.lidState)
+        assertEquals(72, decoded.battery.left.levelPercent)
+        assertTrue(decoded.battery.left.status.isCharging)
+        assertEquals(81, decoded.battery.right.levelPercent)
+        assertTrue(decoded.battery.right.status.isCharging)
+        assertEquals(53, decoded.battery.case.levelPercent)
+        assertFalse(decoded.battery.case.status.isCharging)
+    }
+
+    @Test
+    fun `paired proximity scan filter uses 27-byte Apple Continuity prefix`() {
+        val (data, mask) = BleProximityScanner.buildPairedProximityFilterData()
+        assertEquals(27, data.size)
+        assertEquals(27, mask.size)
+        assertEquals(0x07.toByte(), data[0])
+        assertEquals(0x19.toByte(), data[1])
+        assertEquals(0xFF.toByte(), mask[0])
+        assertEquals(0xFF.toByte(), mask[1])
+        assertEquals(0x00.toByte(), mask[2])
+    }
 }

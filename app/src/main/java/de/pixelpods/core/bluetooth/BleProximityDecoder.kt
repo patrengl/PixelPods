@@ -46,11 +46,15 @@ object BleProximityDecoder {
         0x0E20 to "AirPods Pro (1. Gen)",
         0x1420 to "AirPods Pro 2 (Lightning)",
         0x2420 to "AirPods Pro 2 (USB-C)",
-        0x0A20 to "AirPods Max"
+        0x2720 to "AirPods Pro 3",
+        0x0A20 to "AirPods Max",
+        0x1F20 to "AirPods Max (USB-C)"
     )
 
     /**
      * Erwartet das Manufacturer-Specific-Data-Array (ohne die 2 Bytes Company ID 0x4C 0x00).
+     * Durchläuft auch Multi-TLV Apple-Continuity-Frames (z. B. Nearby Info + Proximity Pairing),
+     * um geschlossene AirPods Pro 2 zuverlässig zu finden.
      * Wenn [encryptionKey] (16 Bytes `MagicAccEncKey` aus AAP 0x0031) übergeben wird und das Paket
      * den 16-Byte-Verschlüsselungsblock enthält (>= 27 Bytes), werden die exakten 1%-Batteriewerte
      * entschlüsselt.
@@ -58,6 +62,34 @@ object BleProximityDecoder {
     fun decodeManufacturerData(
         data: ByteArray,
         encryptionKey: ByteArray? = null
+    ): BleProximityBeacon? {
+        var offset = 0
+        while (offset + 2 <= data.size) {
+            val type = data[offset]
+            val len = data[offset + 1].toInt() and 0xFF
+            val payloadEnd = offset + 2 + len
+
+            if (type == PROXIMITY_PAIRING_TYPE && len == (PAIRED_MESSAGE_LENGTH.toInt() and 0xFF)) {
+                val sliceEnd = minOf(payloadEnd, data.size)
+                if (sliceEnd - offset >= 11) {
+                    val slice = if (offset == 0 && sliceEnd == data.size) {
+                        data
+                    } else {
+                        data.copyOfRange(offset, sliceEnd)
+                    }
+                    decodeProximitySlice(slice, encryptionKey)?.let { return it }
+                }
+            }
+
+            if (len == 0 || payloadEnd > data.size) break
+            offset = payloadEnd
+        }
+        return null
+    }
+
+    private fun decodeProximitySlice(
+        data: ByteArray,
+        encryptionKey: ByteArray?
     ): BleProximityBeacon? {
         // Mindestlänge für Paired-Mode Proximity Message: 11 Bytes (bzw. 27 Bytes inkl. 16B AES-Tail)
         if (data.size < 11) return null

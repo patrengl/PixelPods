@@ -1,5 +1,7 @@
 package de.pixelpods.core.model
 
+import de.pixelpods.core.telephony.HeadGestureType
+
 /**
  * Geräuschkontroll-Modi der AirPods Pro 2 gemäß AAP Opcode 0x09 / Sub-Opcode 0x0D.
  */
@@ -151,6 +153,37 @@ data class CallEnhancerSettings(
 )
 
 /**
+ * Live-Zustand des 50-Hz-AAP-IMU-Streams (Kopf- & AirPod-Bewegung).
+ */
+data class HeadMotionState(
+    val isStreaming: Boolean = false,
+    val isCalibrated: Boolean = false,
+    val useAlternatePacket: Boolean = false,
+    val pitchDeg: Float = 0f,
+    val yawDeg: Float = 0f,
+    val rollDeg: Float = 0f,
+    val horizontalAccel: Float = 0f,
+    val verticalAccel: Float = 0f,
+    val sampleCount: Long = 0L,
+    val lastGesture: HeadGestureType? = null,
+    val lastGestureTimestampMs: Long = 0L,
+    val accelHistory: List<Pair<Float, Float>> = emptyList()
+)
+
+/**
+ * Diagnose-Zustand für aktiven und passiven BLE-Scanner (inkl. Closed-Case-Monitor).
+ */
+data class BleDiagnosticsState(
+    val isActiveScanning: Boolean = false,
+    val isPassiveRegistered: Boolean = false,
+    val lastScanErrorCode: Int? = null,
+    val lastBeaconEpochMs: Long = 0L,
+    val lastBeaconVerifiedByIrk: Boolean = false,
+    val lastBeaconExactOnePercent: Boolean = false,
+    val totalBeaconsReceived: Int = 0
+)
+
+/**
  * Gesamtzustand der AirPods Pro 2 für App, Glance-Widget und Quick-Settings-Kachel.
  */
 data class PodsUiState(
@@ -176,6 +209,8 @@ data class PodsUiState(
     val oneBudAncEnabled: Boolean = true,
     val caseChargingSoundsEnabled: Boolean = true,
     val callSettings: CallEnhancerSettings = CallEnhancerSettings(),
+    val headMotion: HeadMotionState = HeadMotionState(),
+    val bleDiagnostics: BleDiagnosticsState = BleDiagnosticsState(),
     val isCallActive: Boolean = false,
     val isPhoneRinging: Boolean = false,
     val lastLidOpenCount: Int? = null,

@@ -91,7 +91,7 @@ class PodsForegroundService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                repo.connectToPairedAirPods()
+                repo.connectToPairedAirPods(startForegroundServiceIfConnected = false)
             }
         }
         return START_STICKY

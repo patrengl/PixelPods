@@ -42,9 +42,17 @@ class BlePassiveMonitorReceiver : BroadcastReceiver() {
             }
 
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
-            BluetoothAdapter.ACTION_STATE_CHANGED -> {
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 repo.ensureBackgroundClosedCaseMonitoring()
+            }
+
+            BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                val adapterState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                when (adapterState) {
+                    BluetoothAdapter.STATE_ON -> repo.onBluetoothStateChanged(true)
+                    BluetoothAdapter.STATE_OFF,
+                    BluetoothAdapter.STATE_TURNING_OFF -> repo.onBluetoothStateChanged(false)
+                }
             }
         }
     }

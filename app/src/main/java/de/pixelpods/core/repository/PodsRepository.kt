@@ -31,8 +31,10 @@ import de.pixelpods.core.model.MicrophoneMode
 import de.pixelpods.core.model.NoiseControlMode
 import de.pixelpods.core.model.PodsBatteryState
 import de.pixelpods.core.model.PodsUiState
+import de.pixelpods.core.service.PodsForegroundService
 import de.pixelpods.core.telephony.HeadGestureDetector
 import de.pixelpods.core.telephony.HeadGestureType
+import de.pixelpods.core.telephony.HeadMotionTracker
 import de.pixelpods.core.telephony.PhoneCallPhase
 import de.pixelpods.core.telephony.SmartCallSessionCoordinator
 import de.pixelpods.ui.tile.ConversationAwarenessTileService
@@ -44,7 +46,9 @@ import de.pixelpods.ui.widget.PodsSquare2x2GlanceWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,7 +58,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Zentrales Repository für alle AirPods-Pro-2-Funktionen, IRK/AES-gesicherte Closed-Case-Akkuanzeige,
- * Widget-Synchronisation und Telefonie.
+ * Widget-Synchronisation, Kopfbewegungstracking und Telefonie.
  */
 class PodsRepository(private val appContext: Context) {
 
@@ -66,6 +70,8 @@ class PodsRepository(private val appContext: Context) {
     private val inEarController = InEarMediaController()
     private val callCoordinator = SmartCallSessionCoordinator()
     private val gestureDetector = HeadGestureDetector()
+    private val previewGestureDetector = HeadGestureDetector()
+    private val headMotionTracker = HeadMotionTracker()
 
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val telecomManager = appContext.getSystemService(TelecomManager::class.java)
@@ -77,6 +83,11 @@ class PodsRepository(private val appContext: Context) {
     private val initCompleted = CompletableDeferred<Unit>()
     private var lastExactBatteryMonoMs: Long = -1_000_000L
     private var savedMediaVolumeBeforeDucking: Int? = null
+    private var keyRetryJob: Job? = null
+
+    @Volatile
+    private var isHeadTrackingPreviewActive = false
+    private var lastMotionUiEmitMonoMs = 0L
 
     init {
         scope.launch {
@@ -102,13 +113,16 @@ class PodsRepository(private val appContext: Context) {
                     inEarAutoPauseEnabled = saved.inEarAutoPauseEnabled,
                     oneBudAncEnabled = saved.oneBudAncEnabled,
                     caseChargingSoundsEnabled = saved.caseChargingSoundsEnabled,
-                    callSettings = saved.callSettings
+                    callSettings = saved.callSettings,
+                    headMotion = it.headMotion.copy(
+                        useAlternatePacket = saved.useAlternateHeadTrackingPacket
+                    )
                 )
             }
             initCompleted.complete(Unit)
 
             if (hasBluetoothPermissions()) {
-                bleScanner.registerPassiveClosedCaseScan()
+                bleScanner.registerPassiveClosedCaseScan(force = false)
             }
             refreshSystemSurfaces()
         }
@@ -116,15 +130,37 @@ class PodsRepository(private val appContext: Context) {
         // AAP Verbindungsstatus beobachten
         scope.launch {
             aapClient.status.collect { connStatus ->
-                _state.update {
-                    it.copy(
+                keyRetryJob?.cancel()
+                keyRetryJob = null
+
+                _state.update { cur ->
+                    cur.copy(
                         aapStatus = connStatus,
                         isClassicAudioConnected = connStatus is AapConnectionStatus.Connected ||
-                            connStatus is AapConnectionStatus.BleFallbackOnly
+                            connStatus is AapConnectionStatus.BleFallbackOnly,
+                        headMotion = if (connStatus is AapConnectionStatus.Disconnected) {
+                            cur.headMotion.copy(isStreaming = false, isCalibrated = false)
+                        } else {
+                            cur.headMotion
+                        }
                     )
                 }
                 if (connStatus is AapConnectionStatus.Connected) {
                     applyStoredPreferencesToPods()
+                    if (!_state.value.hasBleKeys) {
+                        keyRetryJob = scope.launch {
+                            delay(1500)
+                            if (_state.value.aapStatus is AapConnectionStatus.Connected &&
+                                !_state.value.hasBleKeys
+                            ) {
+                                aapClient.requestBleKeys()
+                            }
+                        }
+                    }
+                } else if (connStatus is AapConnectionStatus.Disconnected) {
+                    isHeadTrackingPreviewActive = false
+                    headMotionTracker.reset()
+                    previewGestureDetector.reset()
                 }
                 refreshSystemSurfaces()
             }
@@ -144,6 +180,13 @@ class PodsRepository(private val appContext: Context) {
                 refreshSystemSurfaces()
             }
         }
+
+        // BLE-Scanner-Diagnose beobachten
+        scope.launch {
+            bleScanner.diagnostics.collect { diag ->
+                _state.update { it.copy(bleDiagnostics = diag) }
+            }
+        }
     }
 
     fun hasBluetoothPermissions(): Boolean {
@@ -158,12 +201,47 @@ class PodsRepository(private val appContext: Context) {
         return connectGranted && scanGranted
     }
 
+    @SuppressLint("MissingPermission")
+    fun isAnyAirPodsClassicConnected(): Boolean {
+        if (!hasBluetoothPermissions()) return false
+        val adapter = bluetoothManager?.adapter ?: return false
+        return adapter.bondedDevices.orEmpty().any { isLikelyAirPods(it) && isClassicConnected(it) }
+    }
+
     fun ensureBackgroundClosedCaseMonitoring() {
         if (!hasBluetoothPermissions()) return
         scope.launch {
             initCompleted.await()
-            bleScanner.registerPassiveClosedCaseScan()
+            bleScanner.registerPassiveClosedCaseScan(force = false)
         }
+    }
+
+    fun onAppForegrounded() {
+        if (!hasBluetoothPermissions()) return
+        bleScanner.registerPassiveClosedCaseScan(force = false)
+        bleScanner.startScanning(lowLatency = true)
+        val status = _state.value.aapStatus
+        if (status !is AapConnectionStatus.Connected && status !is AapConnectionStatus.Connecting) {
+            connectToPairedAirPods(startForegroundServiceIfConnected = true)
+        }
+    }
+
+    fun onAppBackgrounded() {
+        setHeadTrackingPreviewActive(false)
+        if (_state.value.aapStatus !is AapConnectionStatus.Connected) {
+            bleScanner.stopActiveScanningKeepPassive()
+        }
+    }
+
+    fun forceBleRescan() {
+        if (!hasBluetoothPermissions()) return
+        bleScanner.forceActiveScanPulse()
+        bleScanner.registerPassiveClosedCaseScan(force = true)
+    }
+
+    fun onBluetoothStateChanged(enabled: Boolean) {
+        if (!hasBluetoothPermissions()) return
+        bleScanner.onBluetoothAdapterStateChanged(enabled)
     }
 
     /**
@@ -192,12 +270,17 @@ class PodsRepository(private val appContext: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun connectToPairedAirPods() {
+    fun connectToPairedAirPods(startForegroundServiceIfConnected: Boolean = true) {
         if (!hasBluetoothPermissions()) return
-        bleScanner.startScanning(lowLatency = false)
+        bleScanner.startScanning(lowLatency = true)
 
         scope.launch {
             initCompleted.await()
+            val curStatus = _state.value.aapStatus
+            if (curStatus is AapConnectionStatus.Connected || curStatus is AapConnectionStatus.Connecting) {
+                return@launch
+            }
+
             val adapter = bluetoothManager?.adapter ?: return@launch
             val connectedDevices = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT) +
                 adapter.bondedDevices.orEmpty().filter { isLikelyAirPods(it) && isClassicConnected(it) }
@@ -206,7 +289,10 @@ class PodsRepository(private val appContext: Context) {
                 ?: adapter.bondedDevices.orEmpty().firstOrNull { isLikelyAirPods(it) && isClassicConnected(it) }
 
             if (target != null) {
-                aapClient.connect(target)
+                if (startForegroundServiceIfConnected && isClassicConnected(target)) {
+                    PodsForegroundService.startOrConnect(appContext)
+                }
+                aapClient.connect(target, adapter)
             }
         }
     }
@@ -216,7 +302,11 @@ class PodsRepository(private val appContext: Context) {
         bleScanner.startScanning(lowLatency = false)
         scope.launch {
             initCompleted.await()
-            aapClient.connect(device)
+            val curStatus = _state.value.aapStatus
+            if (curStatus is AapConnectionStatus.Connected || curStatus is AapConnectionStatus.Connecting) {
+                return@launch
+            }
+            aapClient.connect(device, bluetoothManager?.adapter)
         }
     }
 
@@ -227,14 +317,119 @@ class PodsRepository(private val appContext: Context) {
         bleScanner.stopActiveScanningKeepPassive()
         inEarController.reset()
         gestureDetector.reset()
-        _state.update {
-            it.copy(
+        previewGestureDetector.reset()
+        headMotionTracker.reset()
+        isHeadTrackingPreviewActive = false
+        _state.update { cur ->
+            cur.copy(
                 aapStatus = AapConnectionStatus.Disconnected,
                 isClassicAudioConnected = false,
-                isSpeakingDetected = false
+                isSpeakingDetected = false,
+                headMotion = cur.headMotion.copy(
+                    isStreaming = false,
+                    isCalibrated = false
+                )
             )
         }
         scope.launch { refreshSystemSurfaces() }
+    }
+
+    fun setHeadTrackingPreviewActive(active: Boolean) {
+        if (isHeadTrackingPreviewActive == active) return
+        isHeadTrackingPreviewActive = active
+        if (active) {
+            headMotionTracker.reset()
+            previewGestureDetector.reset()
+            lastMotionUiEmitMonoMs = 0L
+            _state.update { cur ->
+                cur.copy(
+                    headMotion = cur.headMotion.copy(
+                        isStreaming = cur.aapStatus is AapConnectionStatus.Connected,
+                        isCalibrated = false,
+                        pitchDeg = 0f,
+                        yawDeg = 0f,
+                        rollDeg = 0f,
+                        horizontalAccel = 0f,
+                        verticalAccel = 0f,
+                        sampleCount = 0L,
+                        lastGesture = null,
+                        accelHistory = emptyList()
+                    )
+                )
+            }
+            if (_state.value.aapStatus is AapConnectionStatus.Connected) {
+                val useAlt = _state.value.headMotion.useAlternatePacket
+                val cmd = if (useAlt) {
+                    AapProtocol.buildAlternateStartHeadTrackingCommand()
+                } else {
+                    AapProtocol.buildStartHeadTrackingCommand()
+                }
+                scope.launch { aapClient.sendPacket(cmd) }
+            }
+        } else {
+            headMotionTracker.reset()
+            previewGestureDetector.reset()
+            _state.update { cur ->
+                cur.copy(
+                    headMotion = cur.headMotion.copy(
+                        isStreaming = false,
+                        isCalibrated = false
+                    )
+                )
+            }
+            if (!_state.value.isPhoneRinging && _state.value.aapStatus is AapConnectionStatus.Connected) {
+                val useAlt = _state.value.headMotion.useAlternatePacket
+                val cmd = if (useAlt) {
+                    AapProtocol.buildAlternateStopHeadTrackingCommand()
+                } else {
+                    AapProtocol.buildStopHeadTrackingCommand()
+                }
+                scope.launch { aapClient.sendPacket(cmd) }
+            }
+        }
+    }
+
+    fun recalibrateHeadMotion() {
+        headMotionTracker.recalibrate()
+        previewGestureDetector.reset()
+        lastMotionUiEmitMonoMs = 0L
+        _state.update { cur ->
+            cur.copy(
+                headMotion = cur.headMotion.copy(
+                    isCalibrated = false,
+                    pitchDeg = 0f,
+                    yawDeg = 0f,
+                    rollDeg = 0f,
+                    lastGesture = null
+                )
+            )
+        }
+    }
+
+    fun setUseAlternateHeadTrackingPacket(useAlternate: Boolean) {
+        val prev = _state.value.headMotion.useAlternatePacket
+        if (prev == useAlternate) return
+        _state.update { cur ->
+            cur.copy(headMotion = cur.headMotion.copy(useAlternatePacket = useAlternate))
+        }
+        scope.launch {
+            prefsStore.saveUseAlternateHeadTrackingPacket(useAlternate)
+            if (isHeadTrackingPreviewActive && _state.value.aapStatus is AapConnectionStatus.Connected) {
+                val stopOld = if (prev) {
+                    AapProtocol.buildAlternateStopHeadTrackingCommand()
+                } else {
+                    AapProtocol.buildStopHeadTrackingCommand()
+                }
+                val startNew = if (useAlternate) {
+                    AapProtocol.buildAlternateStartHeadTrackingCommand()
+                } else {
+                    AapProtocol.buildStartHeadTrackingCommand()
+                }
+                aapClient.sendPacket(stopOld)
+                delay(40)
+                aapClient.sendPacket(startNew)
+            }
+        }
     }
 
     fun setNoiseControlMode(mode: NoiseControlMode) {
@@ -336,7 +531,10 @@ class PodsRepository(private val appContext: Context) {
             currentConversationAwareness = current.conversationAwarenessEnabled,
             settings = current.callSettings
         )
-        if (phase != PhoneCallPhase.RINGING) {
+        if (phase == PhoneCallPhase.RINGING && !isHeadTrackingPreviewActive) {
+            headMotionTracker.reset()
+            gestureDetector.reset()
+        } else if (phase != PhoneCallPhase.RINGING) {
             gestureDetector.reset()
         }
         _state.update {
@@ -347,6 +545,9 @@ class PodsRepository(private val appContext: Context) {
         }
         scope.launch {
             for (pkt in packets) {
+                if (isHeadTrackingPreviewActive && pkt.size >= 6 && pkt[4] == 0x17.toByte() && phase != PhoneCallPhase.RINGING) {
+                    continue
+                }
                 aapClient.sendPacket(pkt)
             }
             refreshSystemSurfaces()
@@ -437,7 +638,7 @@ class PodsRepository(private val appContext: Context) {
                     _state.update {
                         it.copy(hasBleKeys = latest.irkBytes != null && latest.encKeyBytes != null)
                     }
-                    bleScanner.registerPassiveClosedCaseScan()
+                    bleScanner.registerPassiveClosedCaseScan(force = true)
                     refreshSystemSurfaces()
                 }
             }
@@ -497,14 +698,61 @@ class PodsRepository(private val appContext: Context) {
             }
 
             is AapIncomingEvent.HeadTrackingSample -> {
-                if (_state.value.isPhoneRinging && _state.value.callSettings.headGesturesForCalls) {
-                    val detected = gestureDetector.onSample(
-                        pitchRaw = event.pitchRaw,
-                        yawRaw = event.yawRaw,
-                        timestampMs = SystemClock.elapsedRealtime()
+                val nowMono = SystemClock.elapsedRealtime()
+                val frame = headMotionTracker.onSample(
+                    o1 = event.pitchRaw,
+                    o2 = event.yawRaw,
+                    o3 = event.rollRaw,
+                    horizontalAccel = event.horizontalAccel,
+                    verticalAccel = event.verticalAccel
+                )
+
+                val shouldDetectCallGesture = _state.value.isPhoneRinging &&
+                    _state.value.callSettings.headGesturesForCalls
+                if (shouldDetectCallGesture && frame.isCalibrated) {
+                    val detectedCall = gestureDetector.onSample(
+                        pitchRaw = frame.pitchDeltaRaw,
+                        yawRaw = frame.yawDeltaRaw,
+                        timestampMs = nowMono
                     )
-                    if (detected != null) {
-                        handleRingingHeadGesture(detected.type)
+                    if (detectedCall != null) {
+                        handleRingingHeadGesture(detectedCall.type)
+                    }
+                }
+
+                if (isHeadTrackingPreviewActive) {
+                    val previewDetected = if (frame.isCalibrated) {
+                        previewGestureDetector.onSample(
+                            pitchRaw = frame.pitchDeltaRaw,
+                            yawRaw = frame.yawDeltaRaw,
+                            timestampMs = nowMono
+                        )
+                    } else {
+                        null
+                    }
+                    if (previewDetected != null || nowMono - lastMotionUiEmitMonoMs >= 33L) {
+                        lastMotionUiEmitMonoMs = nowMono
+                        _state.update { cur ->
+                            cur.copy(
+                                headMotion = cur.headMotion.copy(
+                                    isStreaming = true,
+                                    isCalibrated = frame.isCalibrated,
+                                    pitchDeg = frame.pitchDeg,
+                                    yawDeg = frame.yawDeg,
+                                    rollDeg = frame.rollDeg,
+                                    horizontalAccel = frame.horizontalAccel,
+                                    verticalAccel = frame.verticalAccel,
+                                    sampleCount = frame.sampleCount,
+                                    lastGesture = previewDetected?.type ?: cur.headMotion.lastGesture,
+                                    lastGestureTimestampMs = if (previewDetected != null) {
+                                        System.currentTimeMillis()
+                                    } else {
+                                        cur.headMotion.lastGestureTimestampMs
+                                    },
+                                    accelHistory = frame.accelHistory
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -588,7 +836,10 @@ class PodsRepository(private val appContext: Context) {
         val name = device.name.orEmpty().lowercase()
         if ("airpods" in name || "pro" in name) return true
         val uuids = device.uuids?.map { it.uuid.toString().lowercase() }.orEmpty()
-        return uuids.any { it.startsWith("74ec2172-0bad-4d01-8f77-997b2be0722a") }
+        return uuids.any {
+            it.startsWith("74ec2172-0bad-4d01-8f77-997b2be0722a") ||
+                it.startsWith("2a72e02b-7b99-778f-014d-ad0b7221ec74")
+        }
     }
 
     private fun isClassicConnected(device: BluetoothDevice): Boolean {

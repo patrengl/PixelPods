@@ -95,6 +95,15 @@ object AapProtocol {
     )
 
     /**
+     * Kompatibilitäts-Variante für Benachrichtigungs-Registrierung (vor FF FF FF FF gesendet).
+     */
+    fun buildRequestNotificationsCompat(): ByteArray = byteArrayOf(
+        0x04, 0x00, 0x04, 0x00,
+        0x0F, 0x00,
+        0xFF.toByte(), 0xFF.toByte(), 0xEF.toByte(), 0xFF.toByte()
+    )
+
+    /**
      * Fragt Identity Resolving Key (IRK = 0x01) und BLE-Verschlüsselungsschlüssel
      * (MagicAccEncKey = 0x04 -> Bitmaske 0x05) ab (Opcode 0x0030).
      */
@@ -260,6 +269,30 @@ object AapProtocol {
         0x10, 0x02, 0x1A, 0x05,
         0x01, 0x00, 0x00, 0x00,
         0x00
+    )
+
+    /**
+     * Alternative Variante zum Starten des 50-Hz-IMU-Streams (für neuere/abweichende AirPods-Firmwares).
+     */
+    fun buildAlternateStartHeadTrackingCommand(): ByteArray = byteArrayOf(
+        0x04, 0x00, 0x04, 0x00,
+        0x17, 0x00,
+        0x00, 0x00, 0x10, 0x00, 0x0F, 0x00,
+        0x08, 0x73, 0x42, 0x0B, 0x08, 0x10,
+        0x10, 0x02, 0x1A, 0x05, 0x01, 0x40,
+        0x9C.toByte(), 0x00, 0x00
+    )
+
+    /**
+     * Alternative Variante zum Stoppen des 50-Hz-IMU-Streams.
+     */
+    fun buildAlternateStopHeadTrackingCommand(): ByteArray = byteArrayOf(
+        0x04, 0x00, 0x04, 0x00,
+        0x17, 0x00,
+        0x00, 0x00, 0x10, 0x00, 0x0F, 0x00,
+        0x08, 0x75, 0x42, 0x0B, 0x08, 0x10,
+        0x10, 0x02, 0x1A, 0x05, 0x01, 0x00,
+        0x00, 0x00, 0x00
     )
 
     /**
@@ -442,7 +475,11 @@ object AapProtocol {
 
     private fun parseHeadTrackingPacket(packet: ByteArray): AapIncomingEvent? {
         // Offsets gemäß AAP IMU Spezifikation: Orientation1=43, Orientation2=45, Orientation3=47, HAccel=51, VAccel=53
-        if (packet.size < 55) return null
+        // Sensor-Pakete haben mindestens 60 Bytes und Marker byte[8]==0x10, byte[9]==0x00, byte[11]==0x00
+        if (packet.size < 60) return null
+        if (packet[8] != 0x10.toByte() || packet[9] != 0x00.toByte() || packet[11] != 0x00.toByte()) {
+            return null
+        }
         val buf = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
         return AapIncomingEvent.HeadTrackingSample(
             pitchRaw = buf.getShort(43),

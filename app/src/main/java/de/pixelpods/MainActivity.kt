@@ -16,14 +16,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import de.pixelpods.core.service.PodsForegroundService
 import de.pixelpods.ui.screens.DashboardScreen
 import de.pixelpods.ui.screens.QuickTileKind
 import de.pixelpods.ui.screens.WidgetPresetSize
@@ -47,23 +49,35 @@ class MainActivity : ComponentActivity() {
             PixelPodsTheme {
                 val state by repo.state.collectAsStateWithLifecycle()
                 var missingPerms by remember { mutableStateOf(computeMissingPermissions()) }
+                val lifecycleOwner = LocalLifecycleOwner.current
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) {
                     missingPerms = computeMissingPermissions()
                     if (repo.hasBluetoothPermissions()) {
-                        repo.ensureBackgroundClosedCaseMonitoring()
-                        PodsForegroundService.startOrConnect(this)
-                        repo.connectToPairedAirPods()
+                        repo.onAppForegrounded()
                     }
                 }
 
-                LaunchedEffect(Unit) {
-                    if (repo.hasBluetoothPermissions()) {
-                        repo.ensureBackgroundClosedCaseMonitoring()
-                        PodsForegroundService.startOrConnect(this@MainActivity)
-                        repo.connectToPairedAirPods()
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_START -> {
+                                missingPerms = computeMissingPermissions()
+                                if (repo.hasBluetoothPermissions()) {
+                                    repo.onAppForegrounded()
+                                }
+                            }
+                            Lifecycle.Event.ON_STOP -> {
+                                repo.onAppBackgrounded()
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
                     }
                 }
 
@@ -75,8 +89,14 @@ class MainActivity : ComponentActivity() {
                     },
                     onReconnectClick = {
                         if (repo.hasBluetoothPermissions()) {
-                            PodsForegroundService.startOrConnect(this)
-                            repo.connectToPairedAirPods()
+                            repo.connectToPairedAirPods(startForegroundServiceIfConnected = true)
+                        } else {
+                            permissionLauncher.launch(requiredRuntimePermissions().toTypedArray())
+                        }
+                    },
+                    onForceBleScan = {
+                        if (repo.hasBluetoothPermissions()) {
+                            repo.forceBleRescan()
                         } else {
                             permissionLauncher.launch(requiredRuntimePermissions().toTypedArray())
                         }
@@ -91,7 +111,10 @@ class MainActivity : ComponentActivity() {
                     onToggleInEarAutoPause = repo::setInEarAutoPause,
                     onToggleOneBudAnc = repo::setOneBudAnc,
                     onToggleCaseSounds = repo::setCaseChargingSounds,
-                    onUpdateCallSettings = repo::updateCallEnhancerSettings
+                    onUpdateCallSettings = repo::updateCallEnhancerSettings,
+                    onSetHeadTrackingPreview = repo::setHeadTrackingPreviewActive,
+                    onRecalibrateHeadMotion = repo::recalibrateHeadMotion,
+                    onToggleAlternateHeadTrackingPacket = repo::setUseAlternateHeadTrackingPacket
                 )
             }
         }
